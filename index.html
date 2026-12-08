@@ -273,26 +273,33 @@
         // ==========================================
         // CONFIGURATION
         // ==========================================
-        const TELEGRAM_LINK = "https://t.me/+HvNWNliLOhMyNDI1"; 
+        const TELEGRAM_LINK = "https://t.me/+EERjdGJZwdZmMjll";
         const REDIRECT_SECONDS = 6;
+        const MIN_CLICK_DELAY_MS = 600;
 
         // ==========================================
         // 1. ANTI-BOT & FAKE CLICK CONTROLLER
         // ==========================================
-        let isHumanVerified = false;
+        let hasRealHumanGesture = false;
         let botFlagged = false;
         let hasClicked = false;
+        let lastPointerX = null;
+        let lastPointerY = null;
+        let pointerDistance = 0;
         const pageLoadTime = Date.now();
 
         function detectBotEnvironment() {
             const ua = navigator.userAgent.toLowerCase();
             const botPatterns = [
-                'bot', 'crawler', 'spider', 'headless', 'phantom', 
+                'bot', 'crawler', 'spider', 'headless', 'phantom',
                 'selenium', 'puppeteer', 'playwright', 'curl', 'wget', 'facebookexternalhit'
             ];
             if (navigator.webdriver) return true;
             if (botPatterns.some(pattern => ua.includes(pattern))) return true;
             if (window.outerWidth === 0 && window.outerHeight === 0) return true;
+            if (navigator.plugins && navigator.plugins.length === 0 && /chrome|safari|firefox/.test(ua) && !/mobile|android|iphone|ipad/.test(ua)) {
+                return true;
+            }
             return false;
         }
 
@@ -305,14 +312,34 @@
             botFlagged = true;
         });
 
-        function markHumanActivity() {
-            if (!botFlagged) {
-                isHumanVerified = true;
+        window.addEventListener('pointermove', function(e) {
+            if (!e.isTrusted || botFlagged) return;
+            if (lastPointerX !== null && lastPointerY !== null) {
+                pointerDistance += Math.hypot(e.clientX - lastPointerX, e.clientY - lastPointerY);
             }
-        }
-        ['mousemove', 'touchstart', 'scroll', 'keydown'].forEach(evt => {
-            window.addEventListener(evt, markHumanActivity, { once: true, passive: true });
+            lastPointerX = e.clientX;
+            lastPointerY = e.clientY;
+            if (pointerDistance >= 12) {
+                hasRealHumanGesture = true;
+            }
+        }, { passive: true });
+
+        ['touchstart', 'scroll', 'keydown'].forEach(evt => {
+            window.addEventListener(evt, function(e) {
+                if (e.isTrusted && !botFlagged) {
+                    hasRealHumanGesture = true;
+                }
+            }, { once: true, passive: true });
         });
+
+        function isFakeOrBotClick(event) {
+            if (!event || !event.isTrusted) return true;
+            if (botFlagged) return true;
+            if (!hasRealHumanGesture) return true;
+            if ((Date.now() - pageLoadTime) < MIN_CLICK_DELAY_MS) return true;
+            if (sessionStorage.getItem('fake_click_blocked') === 'true') return true;
+            return false;
+        }
 
         // ==========================================
         // 2. MANUAL BUTTON CLICK (COUNTS AS LEAD)
@@ -323,14 +350,14 @@
 
             if (hasClicked) return;
 
-            const timeElapsed = Date.now() - pageLoadTime;
-
-            if (botFlagged || timeElapsed < 400 || (!e.isTrusted && !isHumanVerified)) {
+            if (isFakeOrBotClick(e)) {
+                sessionStorage.setItem('fake_click_blocked', 'true');
                 console.warn("Fake or Bot click blocked.");
                 return;
             }
 
             hasClicked = true;
+            joinBtn.disabled = true;
             joinBtn.style.opacity = "0.85";
             joinBtn.innerText = "REDIRECTING TO TELEGRAM...";
 
@@ -360,7 +387,7 @@
 
             if (timeLeft <= 0) {
                 clearInterval(timerInterval);
-                
+
                 if (!botFlagged && !hasClicked) {
                     window.location.replace(TELEGRAM_LINK);
                 }
